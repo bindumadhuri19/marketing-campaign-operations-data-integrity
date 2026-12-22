@@ -427,15 +427,22 @@ def campaign_performance_data():
     """Return the same fictional source/medium sample used across reporting."""
     return pd.DataFrame(
         [
-            ("linkedin", "paid-social", 4200, 168, 80),
-            ("linkedin", "organic-social", 2800, 98, 65),
-            ("email", "newsletter", 3600, 216, 72),
-            ("google", "cpc", 5100, 255, 76),
-            ("partner", "referral", 1900, 76, 55),
-            ("webinar", "email", 1300, 65, 60),
-            ("untagged", "untagged", 740, 18, 12),
+            ("2027-q1-product-launch", "linkedin", "paid-social", 4200, 168, 80),
+            ("2027-q2-expansion", "linkedin", "organic-social", 2800, 98, 65),
+            ("2027-q3-newsletter", "email", "newsletter", 3600, 216, 72),
+            ("2027-q1-hero-cta", "google", "cpc", 5100, 255, 76),
+            ("2027-q1-partner-launch", "partner", "referral", 1900, 76, 55),
+            ("2027-q1-webinar-invite", "webinar", "email", 1300, 65, 60),
+            ("2027-q1-broken", "untagged", "untagged", 740, 18, 12),
         ],
-        columns=["Source", "Medium", "Sessions", "Conversions", "ICP traffic share"],
+        columns=[
+            "Campaign",
+            "Source",
+            "Medium",
+            "Sessions",
+            "Conversions",
+            "ICP traffic share",
+        ],
     )
 
 
@@ -447,6 +454,8 @@ def campaign_top_data():
             ("2027-q1-hero-cta", 5100, 255, "Pass"),
             ("2027-q1-webinar-invite", 1300, 65, "Pass"),
             ("2027-q2-expansion", 2800, 98, "Pass"),
+            ("2027-q3-newsletter", 3600, 216, "Pass"),
+            ("2027-q1-partner-launch", 1900, 76, "Pass"),
             ("2027-q1-broken", 740, 18, "Error"),
         ],
         columns=["Campaign", "Sessions", "Conversions", "UTM status"],
@@ -939,6 +948,35 @@ with st.container(border=True):
         "Ideal Customer Profile — the type of company and person we actually want to reach."
     )
 
+    uploaded = st.file_uploader(
+        "Upload your own CSV with the same columns",
+        type=["csv"],
+        key="icp_csv_upload",
+    )
+    active_contacts = contacts
+    active_label = "built-in sample data"
+    if uploaded:
+        uploaded_df = pd.read_csv(uploaded)
+        missing_columns = [
+            column for column in CONTACT_COLUMNS if column not in uploaded_df.columns
+        ]
+        if missing_columns:
+            st.error("Missing required columns: " + ", ".join(missing_columns))
+        elif uploaded_df.empty:
+            st.error(
+                "The uploaded CSV has no data rows, so the built-in sample data is still shown."
+            )
+        else:
+            active_contacts = apply_contact_quality(uploaded_df)
+            active_label = "uploaded CSV"
+            st.success(
+                f"Scored {len(active_contacts)} uploaded contacts. "
+                "The filters below now apply to your uploaded data."
+            )
+    st.caption(
+        f"Active dataset: {active_label} ({len(active_contacts)} rows). "
+        "The band and quality flag filters below apply to this dataset."
+    )
     band_filter = st.multiselect(
         "Band filter",
         ["High ICP", "Potential ICP", "Not ICP"],
@@ -954,9 +992,9 @@ with st.container(border=True):
     )
     search = st.text_input("Search company, contact, title, or email")
 
-    filtered_contacts = contacts[
-        contacts["ICP Band"].isin(band_filter)
-        & contacts["Quality flags"].apply(
+    filtered_contacts = active_contacts[
+        active_contacts["ICP Band"].isin(band_filter)
+        & active_contacts["Quality flags"].apply(
             lambda flags: any(flag in flags for flag in flag_filter)
         )
     ]
@@ -966,14 +1004,18 @@ with st.container(border=True):
         ].apply(lambda row: row.astype(str).str.contains(search, case=False).any(), axis=1)
         filtered_contacts = filtered_contacts[mask]
 
+    st.write(
+        f"Showing {len(filtered_contacts)} of {len(active_contacts)} rows "
+        f"from the {active_label}."
+    )
     metric_columns = st.columns(5)
-    metric_columns[0].metric("Total contacts", len(contacts))
-    metric_columns[1].metric("High", int((contacts["ICP Band"] == "High ICP").sum()))
-    metric_columns[2].metric("Potential", int((contacts["ICP Band"] == "Potential ICP").sum()))
-    metric_columns[3].metric("Not ICP", int((contacts["ICP Band"] == "Not ICP").sum()))
+    metric_columns[0].metric("Total contacts", len(active_contacts))
+    metric_columns[1].metric("High", int((active_contacts["ICP Band"] == "High ICP").sum()))
+    metric_columns[2].metric("Potential", int((active_contacts["ICP Band"] == "Potential ICP").sum()))
+    metric_columns[3].metric("Not ICP", int((active_contacts["ICP Band"] == "Not ICP").sum()))
     metric_columns[4].metric(
         "Flagged",
-        int((contacts["Quality flags"] != "No flag").sum()),
+        int((active_contacts["Quality flags"] != "No flag").sum()),
     )
 
     contact_display = filtered_contacts.style.apply(
@@ -1007,29 +1049,17 @@ with st.container(border=True):
         "text/csv",
     )
 
-    uploaded = st.file_uploader(
-        "Upload your own CSV with the same columns",
-        type=["csv"],
-    )
-    if uploaded:
-        uploaded_df = pd.read_csv(uploaded)
-        missing = [column for column in CONTACT_COLUMNS if column not in uploaded_df.columns]
-        if missing:
-            st.error("CSV is missing required columns: " + ", ".join(missing))
-        else:
-            uploaded_scored = apply_contact_quality(uploaded_df)
-            st.success(f"Scored {len(uploaded_scored)} uploaded contacts.")
-            st.dataframe(uploaded_scored, width="stretch", hide_index=True)
+    
 
-    flag_counts = contacts["Quality flags"].value_counts()
+    flag_counts = active_contacts["Quality flags"].value_counts()
     biggest_problem = (
         flag_counts.drop("No flag", errors="ignore").idxmax()
-        if (contacts["Quality flags"] != "No flag").any()
+        if (active_contacts["Quality flags"] != "No flag").any()
         else "No quality problems"
     )
     render_insights(
         [
-            f"{qualified_count} of 50 sample contacts qualify as High or Potential ICP.",
+            f"{int(active_contacts['ICP Band'].isin(['High ICP', 'Potential ICP']).sum())} of {len(active_contacts)} contacts in the {active_label} qualify as High or Potential ICP.",
             f"The biggest quality problem is: {biggest_problem}.",
             "Bad contacts can waste sales time, create mismatched outreach, and pollute CRM reporting.",
         ]
@@ -1107,6 +1137,40 @@ st.markdown(
 with st.container(border=True):
     st.header("4 · Campaign Performance Dashboard")
     performance = campaign_performance_data()
+    total_campaign_rows = len(performance)
+    filter_columns = st.columns(3)
+    campaign_filter = filter_columns[0].selectbox(
+        "Filter by campaign",
+        ["All campaigns"] + sorted(performance["Campaign"].unique()),
+        key="dashboard_campaign_filter",
+    )
+    campaign_rows = performance
+    if campaign_filter != "All campaigns":
+        campaign_rows = campaign_rows[campaign_rows["Campaign"] == campaign_filter]
+    source_filter = filter_columns[1].selectbox(
+        "Filter by source",
+        ["All sources"] + sorted(campaign_rows["Source"].unique()),
+        key="dashboard_source_filter",
+    )
+    source_rows = campaign_rows
+    if source_filter != "All sources":
+        source_rows = source_rows[source_rows["Source"] == source_filter]
+    medium_filter = filter_columns[2].selectbox(
+        "Filter by medium",
+        ["All mediums"] + sorted(source_rows["Medium"].unique()),
+        key="dashboard_medium_filter",
+    )
+    performance = source_rows.copy()
+    if medium_filter != "All mediums":
+        performance = performance[performance["Medium"] == medium_filter]
+    st.write(
+        f"Showing {len(performance)} of {total_campaign_rows} campaign rows"
+        + (
+            f" for {campaign_filter}."
+            if campaign_filter != "All campaigns"
+            else " for all campaigns."
+        )
+    )
     performance["Source / Medium"] = (
         performance["Source"] + " / " + performance["Medium"]
     )
@@ -1162,6 +1226,7 @@ with st.container(border=True):
 
     reporting_table = performance[
         [
+            "Campaign",
             "Source",
             "Medium",
             "Sessions",
@@ -1174,6 +1239,9 @@ with st.container(border=True):
     st.dataframe(reporting_table, width="stretch", hide_index=True)
 
     top_campaigns = campaign_top_data()
+    top_campaigns = top_campaigns[
+        top_campaigns["Campaign"].isin(performance["Campaign"])
+    ].copy()
     top_campaigns["Conversion rate"] = (
         top_campaigns["Conversions"] / top_campaigns["Sessions"]
     )
